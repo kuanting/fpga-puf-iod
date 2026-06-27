@@ -1,0 +1,62 @@
+#!/bin/sh
+
+set -eu
+
+BOOT_DEV="${PUF_BOOT_DEV:-/dev/mmcblk0p1}"
+BOOT_MNT="${PUF_BOOT_MNT:-/mnt/puf-boot}"
+KEY_NAME="${PUF_KEY_NAME:-Key1.key}"
+DEST_DIR="${PUF_KEY_DEST_DIR:-/var/lib/puf}"
+DEST_FILE="${DEST_DIR}/${KEY_NAME}"
+USER_COPY="${PUF_KEY_USER_COPY:-/home/petalinux/Key1.key}"
+USER_OWNER="${PUF_KEY_USER_OWNER:-petalinux:petalinux}"
+MOUNTED=0
+
+tries=0
+while [ ! -b "${BOOT_DEV}" ] && [ "${tries}" -lt 10 ]; do
+	sleep 1
+	tries=$((tries + 1))
+done
+
+if [ ! -b "${BOOT_DEV}" ]; then
+	echo "puf-key-import: ${BOOT_DEV} not found"
+	exit 0
+fi
+
+mkdir -p "${BOOT_MNT}" "${DEST_DIR}"
+
+EXISTING_MNT="$(awk -v dev="${BOOT_DEV}" '$1 == dev { print $2; exit }' /proc/mounts)"
+if [ -n "${EXISTING_MNT}" ]; then
+	BOOT_MNT="${EXISTING_MNT}"
+elif ! grep -qs " ${BOOT_MNT} " /proc/mounts; then
+	if ! mount -t auto -o ro "${BOOT_DEV}" "${BOOT_MNT}"; then
+		echo "puf-key-import: failed to mount ${BOOT_DEV}"
+		exit 0
+	fi
+	MOUNTED=1
+fi
+
+KEY_SRC=""
+for candidate in "${KEY_NAME}" "Key1.key" "key1.key"; do
+	if [ -f "${BOOT_MNT}/${candidate}" ]; then
+		KEY_SRC="${BOOT_MNT}/${candidate}"
+		break
+	fi
+done
+
+if [ -n "${KEY_SRC}" ]; then
+	cp "${KEY_SRC}" "${DEST_FILE}"
+	chmod 0600 "${DEST_FILE}"
+	if [ -d "$(dirname "${USER_COPY}")" ]; then
+		cp "${DEST_FILE}" "${USER_COPY}"
+		chown "${USER_OWNER}" "${USER_COPY}" || true
+		chmod 0600 "${USER_COPY}"
+	fi
+	sync
+	echo "puf-key-import: imported ${KEY_SRC} to ${DEST_FILE}"
+else
+	echo "puf-key-import: ${KEY_NAME}/key1.key not found on ${BOOT_DEV}"
+fi
+
+if [ "${MOUNTED}" -eq 1 ]; then
+	umount "${BOOT_MNT}"
+fi

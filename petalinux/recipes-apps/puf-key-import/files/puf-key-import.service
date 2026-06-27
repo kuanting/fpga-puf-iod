@@ -1,0 +1,13 @@
+[Unit]
+Description=Import PUF key blob from SD boot partition
+After=local-fs.target
+Wants=dev-mmcblk0p1.device
+After=dev-mmcblk0p1.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/puf-key-import
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
