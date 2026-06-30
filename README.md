@@ -101,71 +101,53 @@ or must be obtained from AMD:
 
 ---
 
+
 ## Part 1 — Bare-metal provisioning application (Vitis)
 
-Copy the two source files into your XAPP1333 `ExternalKeyStorage` application,
-replacing the stock demo `main`:
+1. Copy the two source files into your XAPP1333 `ExternalKeyStorage` application, replacing the stock demo `main`:
 
-```text
-vitis-externalkeystorage/src/main.c  ->  ExternalKeyStorage/src/main.c
-vitis-externalkeystorage/src/main.h  ->  ExternalKeyStorage/src/main.h
-```
+    ```text
+    vitis-externalkeystorage/src/main.c  ->  ExternalKeyStorage/src/main.c
+    vitis-externalkeystorage/src/main.h  ->  ExternalKeyStorage/src/main.h
+    ```
 
-Keep the rest of the XAPP1333 sources (`puf_user_data.*`, `platform.*`, the
+2. Keep the rest of the XAPP1333 sources (`puf_user_data.*`, `platform.*`, and the
 `xilskey`/`xilsecure`/`xilffs` BSP libraries). Rebuild the provisioning
-`BOOT.BIN` with the original XAPP1333 **Bootgen** `.bif` flow (the Vitis
-"Create Boot Image" wizard cannot emit a black-key boot image).
+`BOOT.BIN` with the original XAPP1333 Bootgen `.bif` flow because it contains
+the required secure-boot, authentication, encryption, and PUF-related attributes.
 
-The application presents this console menu over the PS UART (115200 baud):
-
-```text
-(1) Encrypt key                       # PUF-wrap a user key into a black-key blob on the SD card
-(2) Decrypt key                       # PUF-unwrap and verify a stored blob (GCM tag + eFUSE ID)
-(pufboot) Continue to PetaLinux boot  # switch boot images and reset into Linux
-```
-
-When `pufboot` is entered, the app renames files on the FAT boot partition and
-triggers a ZynqMP soft reset:
-
-```text
-BOOT.BIN  -> PROV.BIN     # current provisioning image set aside
-LINUX.BIN -> BOOT.BIN     # PetaLinux image becomes the next boot image
-```
-
-After reset the BootROM loads the new `BOOT.BIN` (PetaLinux).
 
 ---
 
 ## Part 2 — PetaLinux key-import service
 
-Copy the recipe into your PetaLinux project:
+1. Copy the recipe into your PetaLinux project:
 
-```text
-petalinux/recipes-apps/puf-key-import
-  ->  <plnx-proj>/project-spec/meta-user/recipes-apps/puf-key-import
-```
+    ```text
+    petalinux/recipes-apps/puf-key-import
+    ->  <plnx-proj>/project-spec/meta-user/recipes-apps/puf-key-import
+    ```
 
-Register it in `project-spec/meta-user/conf/user-rootfsconfig`:
+2. Register it in `project-spec/meta-user/conf/user-rootfsconfig`:
 
-```text
-CONFIG_puf-key-import
-```
+    ```text
+    CONFIG_puf-key-import
+    ```
 
-Enable it in the rootfs config (`petalinux-config -c rootfs`, or directly in
+3. Enable it in the rootfs config (`petalinux-config -c rootfs`, or directly in
 `project-spec/configs/rootfs_config`):
 
-```text
-CONFIG_puf-key-import=y
-```
+    ```text
+    CONFIG_puf-key-import=y
+    ```
 
-Build:
+4. Build:
 
-```sh
-petalinux-build
-```
+    ```sh
+    petalinux-build
+    ```
 
-The recipe installs a systemd one-shot service that, at boot, mounts the FAT
-boot partition read-only and copies the PUF-sealed key into the rootfs:
+The recipe installs a systemd one-shot service that, at boot, uses the existing FAT boot-partition mount if present, or mounts it read-only if needed, then copies the PUF-sealed key into the rootfs:
 
 ```text
 /run/media/mmcblk0p1/Key1.key  (or key1.key)
@@ -179,7 +161,15 @@ Paths and names are overridable via environment variables in the service
 
 ---
 
-## SD card layout
+## Part 3 — SD card layout and rootfs update
+Populate the ext4 root partition with the PetaLinux rootfs:
+```sh
+cd /media/$USER/rootfs
+sudo rm -rf ./*
+sudo cp  /path/to/<plnx-proj>/images/linux/rootfs.tar.gz .
+sudo tar xvf rootfs.tar.gz -C .
+sync
+```
 
 The FAT boot partition initially contains:
 
@@ -190,31 +180,27 @@ image.ub
 boot.scr
 ```
 
-Populate the ext4 root partition with the PetaLinux rootfs:
-
-```sh
-cd /media/$USER/rootfs
-sudo rm -rf ./*
-sudo tar xvf /path/to/<plnx-proj>/images/linux/rootfs.tar.gz -C .
-sync
-```
-
-The standalone `externalkeystorage.elf` is **not** needed on the SD card for the
-final flow — it is already inside the provisioning `BOOT.BIN`.
-
 ---
 
-## End-to-end flow
+## Part 4 — End-to-end flow
 
 1. Power on. The BootROM loads the provisioning `BOOT.BIN`.
 2. The PUF menu appears on the UART.
-3. Select **(1) Encrypt key**; provide a fresh 96-bit IV, an 8-bit key ID, the
-   256-bit AES key, and an output file name (`Key1.key`). The app PUF-wraps it
-   into a black-key blob on the SD card.
-4. Type `pufboot`. The app switches the boot images and soft-resets.
+    ```text
+    (1) Encrypt key                       # PUF-wrap a user key into a black-key blob on the SD card
+    (2) Decrypt key                       # PUF-unwrap and verify a stored blob (GCM tag + eFUSE ID)
+    (pufboot) Continue to PetaLinux boot  # switch boot images and reset into Linux
+    ```
+
+
+3. Select **(1) Encrypt key**; provide a fresh 96-bit IV, an 8-bit key ID, the 256-bit AES key, and an output file name (`Key1.key`). The app PUF-wraps it into a black-key blob on the SD card.
+4. Type `pufboot`. The app renames files on the FAT boot partition and triggers a ZynqMP soft reset:
+    ```text
+    BOOT.BIN  -> PROV.BIN     # current provisioning image set aside
+    LINUX.BIN -> BOOT.BIN     # PetaLinux image becomes the next boot image
+    ```
 5. The BootROM loads PetaLinux `BOOT.BIN`.
-6. PetaLinux boots; `puf-key-import.service` imports the sealed key into the
-   rootfs.
+6. PetaLinux boots; `puf-key-import.service` imports the sealed key into the rootfs.
 
 ### Verify on PetaLinux
 
@@ -241,7 +227,7 @@ PROV.BIN -> BOOT.BIN
   from eFUSE helper data (`chash`/`aux`); the KEK is bound to the AES-GCM engine
   and never visible to the PS (paper Sec. IV-B; XAPP1333 Fig. 1–2).
 - **Black key** — `(1) Encrypt key` produces the AES-256-GCM record
-  `(ver, keyId, nonce, ciphertext, tag)`; `(2) Decrypt key` verifies the GMAC
+  `(IV, encrypted(key ID || AES key || padding), GCM tag)`; `(2) Decrypt key` verifies the GMAC
   tag and checks the key ID against the user eFUSEs for revocation.
 - **Build-system implications** — manual Bootgen `.bif`, eFUSE `RSA_ENABLE`, and
   JTAG/CSU re-enable under secure boot are discussed in paper Sec. V-A; the
