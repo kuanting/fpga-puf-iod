@@ -1,6 +1,6 @@
 # IoD-FPGA-PUF: Reaching the Zynq UltraScale+ On-Chip PUF from PetaLinux
 
-Open-source companion code for the paper
+Open-source code for the paper
 **"A Full-Stack Secure Internet-of-Drones System: FPGA-Based PUF Identity and
 Zero-Trust Cloud Authorization."**
 
@@ -9,10 +9,11 @@ Internet-of-Drones (IoD) design: the boot-time and Linux-side glue that lets a
 running **PetaLinux** system obtain a key sealed by the **on-chip Physical
 Unclonable Function (PUF)** of an AMD Zynq UltraScale+ MPSoC. The full PUF-based
 zero-trust authenticated key-exchange (AKE) stack is released separately.
+The implementation of the AKE algorithm is released on [LiteZero](https://github.com/kuanting/litezero) repo.
 
 ---
 
-## Why this is the hard part
+## Challenges
 
 On Zynq UltraScale+, the PUF was designed to **protect the device**, not to be a
 general-purpose crypto engine. The vendor flow (AMD **XAPP1333**) uses the PUF
