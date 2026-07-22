@@ -27,8 +27,11 @@ mkdir -p "${BOOT_MNT}" "${DEST_DIR}"
 EXISTING_MNT="$(awk -v dev="${BOOT_DEV}" '$1 == dev { print $2; exit }' /proc/mounts)"
 if [ -n "${EXISTING_MNT}" ]; then
 	BOOT_MNT="${EXISTING_MNT}"
+	if ! mount -o remount,rw "${BOOT_MNT}"; then
+		echo "puf-key-import: failed to remount ${BOOT_MNT} read-write"
+	fi
 elif ! grep -qs " ${BOOT_MNT} " /proc/mounts; then
-	if ! mount -t auto -o ro "${BOOT_DEV}" "${BOOT_MNT}"; then
+	if ! mount -t auto -o rw "${BOOT_DEV}" "${BOOT_MNT}"; then
 		echo "puf-key-import: failed to mount ${BOOT_DEV}"
 		exit 0
 	fi
@@ -51,8 +54,13 @@ if [ -n "${KEY_SRC}" ]; then
 		chown "${USER_OWNER}" "${USER_COPY}" || true
 		chmod 0600 "${USER_COPY}"
 	fi
+	if rm -f "${KEY_SRC}"; then
+		REMOVE_MSG="and removed source"
+	else
+		REMOVE_MSG="but failed to remove source"
+	fi
 	sync
-	echo "puf-key-import: imported ${KEY_SRC} to ${DEST_FILE}"
+	echo "puf-key-import: imported ${KEY_SRC} to ${DEST_FILE} ${REMOVE_MSG}"
 else
 	echo "puf-key-import: ${KEY_NAME}/key1.key not found on ${BOOT_DEV}"
 fi
