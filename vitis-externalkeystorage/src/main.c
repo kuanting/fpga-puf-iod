@@ -43,7 +43,7 @@
  *
  * SecureFPGADrone additions over the stock XAPP1333 demo:
  *   - csu_jtag_debug_unlock(): re-opens the JTAG/CSU debug path under secure
- *     boot so the PUF/AES path is reachable from software (see paper Sec. V-A
+ *     boot so the PUF/AES path is reachable from software (see paper Sec. VI-A
  *     and XAPP1323).
  *   - The "pufboot" console command (switch_to_linux_boot() +
  *     system_soft_reset()): after the PUF black key has been written to the SD
@@ -97,7 +97,7 @@
  * Under PUF-based secure boot (RSA_EN burned) the JTAG *boot mode* is
  * permanently disabled by eFUSE, but the JTAG/DAP debug interface is only
  * temporarily locked by the default secure-boot policy and may be re-enabled by
- * authenticated software (paper Sec. V-A; XAPP1323, JTAG re-enable). Without
+ * authenticated software (paper Sec. VI-A; XAPP1323, JTAG re-enable). Without
  * this sequence the provisioning app cannot drive the CSU crypto interface.
  * These registers live in the CSU block (0xFFCA_xxxx) and CRL_APB (0xFF5E_xxxx);
  * see the Zynq UltraScale+ TRM (UG1085) for the exact bit fields. Values and
