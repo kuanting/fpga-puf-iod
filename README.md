@@ -1,15 +1,15 @@
 # IoD-FPGA-PUF: Reaching the Zynq UltraScale+ On-Chip PUF from PetaLinux
 
 Open-source code for the paper
-**"A Full-Stack Secure Internet-of-Drones System: FPGA-Based PUF Identity and
-Zero-Trust Cloud Authorization."**
+**"A Full-Stack Secure Internet-of-Drones System for BVLoS Flight: FPGA-Based
+PUF-Protected Identity and Zero-Trust Cloud Authorization."**
 
 This repository releases the **hardware-access layer** of our PUF-anchored
 Internet-of-Drones (IoD) design: the boot-time and Linux-side glue that lets a
 running **PetaLinux** system obtain a key sealed by the **on-chip Physical
-Unclonable Function (PUF)** of an AMD Zynq UltraScale+ MPSoC. The full PUF-based
-zero-trust authenticated key-exchange (AKE) stack is released separately.
-The implementation of the AKE algorithm is released on [LiteZero](https://github.com/kuanting/litezero) repo.
+Unclonable Function (PUF)** of an AMD Zynq UltraScale+ MPSoC. The authenticated
+key-exchange (AKE) protocol that uses this key is released in the
+[LiteZero](https://github.com/kuanting/litezero) repository.
 
 ---
 
@@ -25,7 +25,7 @@ supported path for a normal Linux userspace to ask the CSU to wrap or unwrap a
 key after boot.
 
 We bridge that gap. The mechanism in this repo lets a fielded drone running
-PetaLinux use the on-chip PUF as the root of trust for its long-term identity —
+PetaLinux use the on-chip PUF as the root of trust for its long-term identity,
 without any external secure element. Concretely we had to solve three problems
 that the stock flow does not cover:
 
@@ -40,8 +40,8 @@ that the stock flow does not cover:
    FAT boot images and soft-resets so the BootROM chain-loads PetaLinux, and a
    systemd one-shot service imports the PUF-sealed key into the root filesystem.
 
-The result: the only silicon that can produce the KEK — and therefore unwrap the
-black key — is the exact die that registered it, yet the unwrapped material is
+The result: the only silicon that can produce the KEK, and therefore unwrap the
+black key, is the exact die that registered it, yet the unwrapped material is
 available to the Linux application that runs the AKE protocol.
 
 > **Threat-model note.** The PUF KEK still never leaves the CSU. What crosses
@@ -78,8 +78,9 @@ or must be obtained from AMD:
   the `profiler.*` helpers, and the BSP/platform export. These come from the
   **XAPP1333 reference design** (download from AMD; see *References*). Drop them
   next to `main.c`/`main.h` in the `ExternalKeyStorage` application.
-- The full PUF-based zero-trust AKE protocol (ECDH/ECDSA, cloud authorization
-  tokens, MAVLink command gating) — **released later**.
+- The zero-trust AKE protocol (ECDH/ECDSA, cloud authorization tokens, MAVLink
+  command gating). It is public in the
+  [LiteZero](https://github.com/kuanting/litezero) repository.
 - Generated boot images, private keys, eFUSE/PUF helper data, and complete
   PetaLinux build outputs.
 
@@ -89,10 +90,10 @@ or must be obtained from AMD:
 
 | Item | Requirement |
 | --- | --- |
-| Board | ZCU102 / ZCU104 or compatible Zynq UltraScale+ MPSoC |
+| Board | ZCU102 (used in the paper) or another Zynq UltraScale+ MPSoC board |
 | Tools | AMD Vitis + PetaLinux 2022.2 (matched versions) |
 | Reference design | A working **XAPP1333** `ExternalKeyStorage` project (PUF registration + black-key boot) |
-| Provisioning | PUF registered into eFUSE and `RSA_ENABLE` programmed per XAPP1333 (irreversible — read the warnings) |
+| Provisioning | PUF registered into eFUSE and `RSA_ENABLE` programmed per XAPP1333 (irreversible; read the warnings) |
 | Boot/rootfs | SD boot, FAT boot partition (`mmcblk0p1`) + ext4 rootfs (`mmcblk0p2`, e.g. `root=/dev/mmcblk0p2`) |
 
 > ⚠️ **eFUSE programming is irreversible.** Burning the PUF helper data and
@@ -102,8 +103,119 @@ or must be obtained from AMD:
 
 ---
 
+## Secure-boot build steps (Vitis, Bootgen, eFUSE)
 
-## Part 1 — Bare-metal provisioning application (Vitis)
+This section documents the three build-flow changes described in Sec. VI-A of
+the paper and Sec. S-I of its supplementary material. Private keys, helper data
+and generated images are not in this repository; the files below show their
+structure with placeholders.
+
+### Step 1: keys and the PPK hash (Bootgen)
+
+Generate the RSA primary and secondary key pairs and the SHA-3 hash of the
+primary public key (PPK), which is later burned into eFUSE.
+
+```text
+// keys.bif
+keys:
+{
+  [pskfile] psk0.pem
+  [sskfile] ssk0.pem
+}
+```
+
+```sh
+bootgen -arch zynqmp -generate_keys auth pem -image keys.bif
+bootgen -arch zynqmp -image <hash.bif> -efuseppkbits ppk0_hash.txt
+```
+
+### Step 2: PUF registration and eFUSE programming (Vitis, XilSKey)
+
+Both steps run as bare-metal applications built in Vitis from the XilSKey
+library examples that XAPP1333 uses.
+
+PUF registration (`xilskey_puf_registration.h`): registers the PUF, programs the
+helper data (`chash`, `aux`, syndrome) into eFUSE, and produces the black key
+and its IV for the red AES key supplied in `XSK_PUF_AES_KEY`.
+
+```c
+#define XSK_PUF_INFO_ON_UART        TRUE
+#define XSK_PUF_PROGRAM_EFUSE       TRUE
+#define XSK_PUF_REG_MODE            XSK_PUF_MODE4K
+#define XSK_PUF_AES_KEY             "<64 hex digits: red AES key>"
+#define XSK_PUF_BLACK_KEY_IV        "<24 hex digits: IV>"
+#define XSK_PUF_PROGRAM_SECUREBITS  <TRUE or FALSE>
+#define XSK_PUF_REGISTER_DISABLE    <TRUE or FALSE>   /* TRUE forbids any later registration */
+```
+
+RSA authentication (`xilskey_efuseps_zynqmp_input.h`): programs the PPK hash
+and `RSA_ENABLE`. Per XAPP1333, the device-unique PUF key can encrypt and
+decrypt user data only after `RSA_ENABLE` is programmed; from then on every
+boot image must be signed.
+
+```c
+#define XSK_EFUSEPS_WRITE_PPK0_HASH  TRUE
+#define XSK_EFUSEPS_PPK0_IS_SHA3     TRUE
+#define XSK_EFUSEPS_PPK0_HASH        "<96 hex digits from ppk0_hash.txt>"
+#define XSK_EFUSEPS_RSA_ENABLE       TRUE
+```
+
+### Step 3: the black-key boot image (Bootgen, written by hand)
+
+The Vitis *Create Boot Image* wizard cannot describe a black-key boot image, so
+the `.bif` is written manually and passed to Bootgen. Keep the variant that
+matches where your black key is stored.
+
+Black key in eFUSE:
+
+```text
+// boot_blackkey.bif
+the_ROM_image:
+{
+  [pskfile] psk0.pem
+  [sskfile] ssk0.pem
+  [auth_params] ppk_select=0; spk_id=0x00000000
+  [keysrc_encryption] efuse_blk_key
+  [bh_key_iv] black_iv.txt
+  [fsbl_config] shutter=<0x0100005E>
+  [bootloader, destination_cpu=a53-0, authentication=rsa,
+   encryption=aes, aeskeyfile=<red_key.nky>] <fsbl.elf>
+  [destination_cpu=pmu, authentication=rsa] <pmufw.elf>
+  [destination_cpu=a53-0, authentication=rsa] <ExternalKeyStorage.elf>
+}
+```
+
+Black key and helper data in the boot header:
+
+```text
+the_ROM_image:
+{
+  [pskfile] psk0.pem
+  [sskfile] ssk0.pem
+  [auth_params] ppk_select=0; spk_id=0x00000000
+  [keysrc_encryption] bh_blk_key
+  [bh_keyfile] black_key.txt
+  [bh_key_iv] black_iv.txt
+  [puf_file] helperdata.txt
+  [fsbl_config] pufhd_bh, puf4kmode, shutter=<0x0100005E>
+  ...partitions as above...
+}
+```
+
+```sh
+bootgen -arch zynqmp -image boot_blackkey.bif -o BOOT.BIN -w on
+```
+
+### Step 4: debugging under secure boot
+
+With `RSA_ENABLE` programmed, JTAG boot mode is permanently disabled, and the
+JTAG debug interface is locked by the default secure-boot policy. Authenticated
+software may re-open it. The register sequence is `csu_jtag_debug_unlock()` in
+[`main.c`](vitis-externalkeystorage/src/main.c); it runs first in `main()`.
+
+---
+
+## Part 1: Bare-metal provisioning application (Vitis)
 
 1. Copy the two source files into your XAPP1333 `ExternalKeyStorage` application, replacing the stock demo `main`:
 
@@ -114,13 +226,12 @@ or must be obtained from AMD:
 
 2. Keep the rest of the XAPP1333 sources (`puf_user_data.*`, `platform.*`, and the
 `xilskey`/`xilsecure`/`xilffs` BSP libraries). Rebuild the provisioning
-`BOOT.BIN` with the original XAPP1333 Bootgen `.bif` flow because it contains
-the required secure-boot, authentication, encryption, and PUF-related attributes.
-
+`BOOT.BIN` with the `.bif` of Step 3 above, because it carries the required
+secure-boot, authentication, encryption, and PUF-related attributes.
 
 ---
 
-## Part 2 — PetaLinux key-import service
+## Part 2: PetaLinux key-import service
 
 1. Copy the recipe into your PetaLinux project:
 
@@ -157,13 +268,15 @@ The recipe installs a systemd one-shot service that, at boot, uses the existing 
 ```
 
 Paths and names are overridable via environment variables in the service
-(`PUF_BOOT_DEV`, `PUF_KEY_NAME`, `PUF_KEY_DEST_DIR`, …) — see
+(`PUF_BOOT_DEV`, `PUF_KEY_NAME`, `PUF_KEY_DEST_DIR`, …); see
 [`puf-key-import`](petalinux/recipes-apps/puf-key-import/files/puf-key-import).
 
 ---
 
-## Part 3 — SD card layout and rootfs update
+## Part 3: SD card layout and rootfs update
+
 Populate the ext4 root partition with the PetaLinux rootfs:
+
 ```sh
 cd /media/$USER/rootfs
 sudo rm -rf ./*
@@ -183,23 +296,25 @@ boot.scr
 
 ---
 
-## Part 4 — End-to-end flow
+## Part 4: End-to-end flow
 
 1. Power on. The BootROM loads the provisioning `BOOT.BIN`.
 2. The PUF menu appears on the UART.
+
     ```text
     (1) Encrypt key                       # PUF-wrap a user key into a black-key blob on the SD card
     (2) Decrypt key                       # PUF-unwrap and verify a stored blob (GCM tag + eFUSE ID)
     (pufboot) Continue to PetaLinux boot  # switch boot images and reset into Linux
     ```
 
-
 3. Select **(1) Encrypt key**; provide a fresh 96-bit IV, an 8-bit key ID, the 256-bit AES key, and an output file name (`Key1.key`). The app PUF-wraps it into a black-key blob on the SD card.
 4. Type `pufboot`. The app renames files on the FAT boot partition and triggers a ZynqMP soft reset:
+
     ```text
     BOOT.BIN  -> PROV.BIN     # current provisioning image set aside
     LINUX.BIN -> BOOT.BIN     # PetaLinux image becomes the next boot image
     ```
+
 5. The BootROM loads PetaLinux `BOOT.BIN`.
 6. PetaLinux boots; `puf-key-import.service` imports the sealed key into the rootfs.
 
@@ -224,17 +339,20 @@ PROV.BIN -> BOOT.BIN
 
 ## How this maps to the paper
 
-- **CSU / PUF KEK** — the on-die ring-oscillator PUF regenerates the 256-bit KEK
+- **CSU / PUF KEK**: the on-die ring-oscillator PUF regenerates the 256-bit KEK
   from eFUSE helper data (`chash`/`aux`); the KEK is bound to the AES-GCM engine
   and never visible to the PS (paper Sec. IV-B; XAPP1333 Fig. 1–2).
-- **Black key** — `(1) Encrypt key` produces the AES-256-GCM record
+- **Black key**: `(1) Encrypt key` produces the AES-256-GCM record
   `(IV, encrypted(key ID || AES key || padding), GCM tag)`; `(2) Decrypt key` verifies the GMAC
   tag and checks the key ID against the user eFUSEs for revocation.
-- **Build-system implications** — manual Bootgen `.bif`, eFUSE `RSA_ENABLE`, and
-  JTAG/CSU re-enable under secure boot are discussed in paper Sec. V-A; the
-  register sequence is implemented in `csu_jtag_debug_unlock()`.
-- **Measured cost** — ≈3.0 ms one-time KEK regeneration and ≈13.5/14.3 µs per
-  16-byte AES-GCM encrypt/decrypt block on the CSU.
+- **Build-system implications**: the manual Bootgen `.bif`, eFUSE `RSA_ENABLE`,
+  and JTAG/CSU re-enable under secure boot are summarized in paper Sec. VI-A and
+  described in Sec. S-I of the supplementary material; the steps are in
+  *Secure-boot build steps* above, and the register sequence is implemented in
+  `csu_jtag_debug_unlock()`.
+- **Measured cost**: about 3.0 ms KEK regeneration and about 13.5/14.3 µs per
+  16-byte AES-GCM encrypt/decrypt block on the CSU (paper Sec. VI-B;
+  supplementary Table S1).
 
 ---
 
@@ -244,6 +362,7 @@ PROV.BIN -> BOOT.BIN
 - AMD **XAPP1323**, *Developing Tamper-Resistant Designs with Zynq UltraScale+
   Devices.* (JTAG/CSU tamper protections and re-enable)
 - AMD **XAPP1319**, *Programming BBRAM and eFUSEs.*
+- AMD **UG1283**, *Bootgen User Guide.* (`.bif` attributes)
 - AMD **UG1209**, *Using the PUF in the Zynq UltraScale+ MPSoC: Embedded Design
   Tutorial.*
 - AMD **UG1085**, *Zynq UltraScale+ Device Technical Reference Manual.* (CSU
