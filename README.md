@@ -1,7 +1,7 @@
 # IoD-FPGA-PUF: Reaching the Zynq UltraScale+ On-Chip PUF from PetaLinux
 
 Open-source code for the paper
-**"A Full-Stack Secure Internet-of-Drones System for BVLoS Flight: FPGA-Based
+**"A Secure Internet-of-Drones System for BVLoS Flight: FPGA-Based
 PUF-Protected Identity and Zero-Trust Cloud Authorization."**
 
 This repository releases the **hardware-access layer** of our PUF-anchored
