@@ -116,7 +116,7 @@ Generate the RSA primary and secondary key pairs and the SHA-3 hash of the
 primary public key (PPK), which is later burned into eFUSE.
 
 ```text
-// keys.bif
+// generate_pem.bif
 keys:
 {
   [pskfile] psk0.pem
@@ -125,8 +125,8 @@ keys:
 ```
 
 ```sh
-bootgen -arch zynqmp -generate_keys auth pem -image keys.bif
-bootgen -arch zynqmp -image <hash.bif> -efuseppkbits ppk0_hash.txt
+bootgen -arch zynqmp -generate_keys auth pem -image generate_pem.bif
+bootgen -arch zynqmp -image generate_hash_ppk.bif -efuseppkbits sha3.txt
 ```
 
 ### Step 2: PUF registration and eFUSE programming (Vitis, XilSKey)
@@ -156,55 +156,49 @@ boot image must be signed.
 ```c
 #define XSK_EFUSEPS_WRITE_PPK0_HASH  TRUE
 #define XSK_EFUSEPS_PPK0_IS_SHA3     TRUE
-#define XSK_EFUSEPS_PPK0_HASH        "<96 hex digits from ppk0_hash.txt>"
+#define XSK_EFUSEPS_PPK0_HASH        "<96 hex digits from sha3.txt>"
 #define XSK_EFUSEPS_RSA_ENABLE       TRUE
 ```
 
 ### Step 3: the black-key boot image (Bootgen, written by hand)
 
 The Vitis *Create Boot Image* wizard cannot describe a black-key boot image, so
-the `.bif` is written manually and passed to Bootgen. Keep the variant that
-matches where your black key is stored.
-
-Black key in eFUSE:
+the `.bif` is written manually and passed to Bootgen. The black key is stored
+in eFUSE and its IV is carried in the boot header. This is the `.bif` of the
+PetaLinux image on the ZCU102 (PetaLinux 2022.2, ZCU102 BSP), with the paths
+reduced to file names:
 
 ```text
-// boot_blackkey.bif
+//arch = zynqmp; split = false; format = BIN; key_part_name = zu9eg
+// secure_boot.bif
 the_ROM_image:
 {
   [pskfile] psk0.pem
   [sskfile] ssk0.pem
-  [auth_params] ppk_select=0; spk_id=0x00000000
+  [auth_params] spk_id = 0; ppk_select = 0
   [keysrc_encryption] efuse_blk_key
-  [bh_key_iv] black_iv.txt
-  [fsbl_config] shutter=<0x0100005E>
-  [bootloader, destination_cpu=a53-0, authentication=rsa,
-   encryption=aes, aeskeyfile=<red_key.nky>] <fsbl.elf>
-  [destination_cpu=pmu, authentication=rsa] <pmufw.elf>
-  [destination_cpu=a53-0, authentication=rsa] <ExternalKeyStorage.elf>
-}
-```
+  [bh_key_iv] puf_iv.txt
+  [fsbl_config] puf4kmode, shutter=0x0100005E
 
-Black key and helper data in the boot header:
-
-```text
-the_ROM_image:
-{
-  [pskfile] psk0.pem
-  [sskfile] ssk0.pem
-  [auth_params] ppk_select=0; spk_id=0x00000000
-  [keysrc_encryption] bh_blk_key
-  [bh_keyfile] black_key.txt
-  [bh_key_iv] black_iv.txt
-  [puf_file] helperdata.txt
-  [fsbl_config] pufhd_bh, puf4kmode, shutter=<0x0100005E>
-  ...partitions as above...
+  [bootloader, destination_cpu = a53-0, encryption = aes, authentication = rsa,
+   aeskeyfile = fsbl_keys.nky] fsbl_a53.elf
+  [destination_cpu = pmu] pmufw.elf
+  [destination_device = pl] project_1.bit
+  [destination_cpu = a53-0, exception_level = el-3, trustzone] bl31.elf
+  [destination_cpu = a53-0, exception_level = el-2, authentication = rsa] u-boot-dtb.elf
+  [load = 0x1000000, destination_cpu = a53-0] image.ub
 }
 ```
 
 ```sh
-bootgen -arch zynqmp -image boot_blackkey.bif -o BOOT.BIN -w on
+bootgen -p zcu9eg -arch zynqmp -image secure_boot.bif -w -o BOOT.bin -encryption_dump
 ```
+
+`fsbl_a53.elf` comes from a Vitis platform project built from the `.xsa` of the
+BSP; `pmufw.elf`, `bl31.elf`, `u-boot-dtb.elf` and `image.ub` are in
+`images/linux` after `petalinux-build`. On the SD card this image is the
+`LINUX.BIN` of Part 3. The provisioning image is built with the same header
+lines and the `ExternalKeyStorage` application as its application partition.
 
 ### Step 4: debugging under secure boot
 
@@ -212,6 +206,25 @@ With `RSA_ENABLE` programmed, JTAG boot mode is permanently disabled, and the
 JTAG debug interface is locked by the default secure-boot policy. Authenticated
 software may re-open it. The register sequence is `csu_jtag_debug_unlock()` in
 [`main.c`](vitis-externalkeystorage/src/main.c); it runs first in `main()`.
+
+### Step 5: CSU access from PetaLinux (PMU firmware)
+
+By default the PMU firmware refuses register access from Linux to the CSU. The
+PetaLinux image therefore uses a PMU firmware built with the secure-access
+option and a patched access table (`pm_mmio_access.c` of
+[embeddedsw](https://github.com/Xilinx/embeddedsw), commit `5330a64c8e`):
+
+```text
+# project-spec/meta-user/recipes-bsp/embeddedsw/pmu-firmware_%.bbappend
+YAML_COMPILER_FLAGS:append = " -DSECURE_ACCESS_VAL=1"
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+SRC_URI:append = " file://0001-Added-2-regs-for-access.patch"
+```
+
+```sh
+petalinux-build -c pmufw -x clean
+petalinux-build -c pmufw
+```
 
 ---
 
